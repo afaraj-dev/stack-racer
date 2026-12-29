@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stack Racer</title>
+<style>
+  body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; background: #1b2b34; overflow: hidden;
+         font: bold clamp(12px, 3.2vw, 20px) ui-monospace, monospace;
+         touch-action: none; user-select: none; -webkit-user-select: none; color: #fff; text-shadow: 0 2px 0 #0008; }
+  main { position: relative; width: min(100vw, 160vh); }
+  canvas { display: block; width: 100%; image-rendering: pixelated; }
+  #hud { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; justify-content: space-between; }
+  #mute { position: absolute; right: 8px; bottom: 8px; min-width: 44px; min-height: 44px; z-index: 1;
+          font: inherit; color: inherit; background: #0006; border: 0; border-radius: 6px; padding: 0 10px; }
+  #combo { color: #ffe164; }
+  #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; white-space: pre-line; background: #0006; }
+  #msg[hidden] { display: none; }
+</style>
+<main>
+  <canvas id="c" width="320" height="200"></canvas>
+  <div id="hud"><span id="score"></span><span id="combo"></span><span id="time"></span></div>
+  <div id="msg" role="status"></div>
+  <button id="mute" type="button" aria-pressed="false">Mute</button>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('c').getContext('2d');
+const W = 320, H = 200, WORLD = 600;
+const PITCH = 0.6; // vertical squash: 1 = straight down, lower = flatter view
+
+// --- Sprite stacking -------------------------------------------------------
+// A model is a list of horizontal slices, ground first. voxel(x, y, z) returns [r,g,b] or nothing.
+function makeStack(w, d, h, voxel) {
+  return Array.from({ length: h }, (_, z) => {
+    const c = Object.assign(document.createElement('canvas'), { width: w, height: d });
+    const g = c.getContext('2d');
+    const light = 0.65 + 0.35 * z / (h - 1); // darker near the ground
+    for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) {
+      const rgb = voxel(x, y, z);
+      if (!rgb) continue;
+      g.fillStyle = `rgb(${rgb.map(v => v * light)})`;
+      g.fillRect(x, y, 1, 1);
+    }
+    return c;
+  });
+}
+
+// The whole trick: same rotation for every slice, squash Y, lift each slice by 1px.
+// `gap` pulls the slices apart (0 = solid), scattering and twisting each one a little.
+// `lean` slides each slice sideways in proportion to its height.
+function drawStack(slices, sx, sy, angle, gap = 0, lean = 0) {
+  slices.forEach((s, z) => {
+    ctx.setTransform(1, 0, 0, PITCH, Math.round(sx + Math.sin(z * 2.4) * gap * 5), Math.round(sy) - Math.round(z * (1 + gap)));
+    ctx.rotate(angle + Math.sin(z * 1.7) * gap * 0.25);
+    ctx.drawImage(s, -s.width / 2, -s.height / 2 + z * lean);
+  });
+}
+
+// --- Models (all face +x) --------------------------------------------------
+// Detailed models come from a PNG strip of slices, ground first (see tools/draw_views.py).
+function loadStack(src, count) {
+  const slices = [], strip = new Image();
+  strip.onload = () => {
+    const w = strip.width / count, d = strip.height;
+    for (let z = 0; z < count; z++) {
+      const c = Object.assign(document.createElement('canvas'), { width: d, height: w });
+      const g = c.getContext('2d');
+      g.translate(0, w); g.rotate(-Math.PI / 2); // strip's front points down, ours points +x
+      g.drawImage(strip, z * w, 0, w, d, 0, 0, w, d);
+      slices.push(c);
+    }
+  };
+  strip.onerror = () => { $('msg').textContent = `Could not load ${src}`; };
+  strip.src = src;
+  return slices;
+}
+const CAR = loadStack('car.png', 13);
+const COTTAGE = loadStack('cottage.png', 30);
+
+const TREE = makeStack(21, 21, 30, (x, y, z) => {
+  const r = Math.hypot(x - 10, y - 10);
+  if (z < 7) return r < 2.5 ? [135, 90, 55] : undefined;
+  const tier = (z - 7) % 8; // three stacked cones
+  if (r > 10.5 - (z - 7) * 0.28 - tier * 0.55) return;
+  return (x * 7 + y * 13 + z * 5) % 5 ? [70, 165, 85] : [95, 190, 95];
+});
+
+const COIN = makeStack(11, 3, 11, (x, y, z) => {
+  const r = Math.hypot(x - 5, z - 5);
+  return r > 5.3 ? undefined : r > 3.7 ? [255, 190, 40] : [255, 225, 100];
+});
+
+const ROCK = makeStack(17, 15, 9, (x, y, z) => {
+  const bump = Math.sin(x * 1.3 + z) + Math.cos(y * 1.7 - z * 0.6);
+  if (Math.hypot((x - 8) / 8, (y - 7) / 7, z / 9) + bump * 0.05 > 0.95) return;
+  return z > 6 && bump > 0 ? [125, 165, 95] : (x * 3 + y * 5 + z * 7) % 6 ? [165, 165, 175] : [145, 145, 158]; // a little moss
+});
+
+const GEM = makeStack(11, 11, 14, (x, y, z) => {
+  if (Math.abs(x - 5) + Math.abs(y - 5) > (z < 9 ? z * 0.65 : (14 - z) * 1.1)) return;
+  return x > 5 === y > 5 ? [255, 105, 200] : [255, 175, 230]; // two-tone facets
+});
+
+const GROUND = Object.assign(document.createElement('canvas'), { width: WORLD, height: WORLD });
+{
+  const g = GROUND.getContext('2d');
+  for (let y = 0; y < WORLD; y += 40) for (let x = 0; x < WORLD; x += 40) {
+    g.fillStyle = (x + y) / 40 % 2 ? '#7cc264' : '#74ba5e';
+    g.fillRect(x, y, 40, 40);
+  }
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = i % 12 ? '#66aa53' : '#f4f0c0';
+    g.fillRect(Math.random() * WORLD | 0, Math.random() * WORLD | 0, 2, 2);
+  }
+  g.strokeStyle = '#e8d9a0'; g.lineWidth = 12; g.strokeRect(6, 6, WORLD - 12, WORLD - 12);
+}
+
+const SKIDS = Object.assign(document.createElement('canvas'), { width: WORLD, height: WORLD });
+const skid = SKIDS.getContext('2d');
+skid.strokeStyle = '#3a4a3055'; skid.lineWidth = 2.5;
+
+// --- Sound (all synthesised, starts on the first key press) -----------------
+let audio;
+function startAudio() {
+  if (audio) return;
+  const ac = new AudioContext(), master = ac.createGain();
+  master.connect(ac.destination);
+  master.gain.value = muted ? 0 : 1;
+  const buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  // source -> filter -> gain -> master
+  const voice = (src, type, freq, vol) => {
+    const f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = type; f.frequency.value = freq; g.gain.value = vol;
+    src.connect(f).connect(g).connect(master);
+    src.start();
+    return g.gain;
+  };
+  const noise = () => Object.assign(ac.createBufferSource(), { buffer: buf, loop: true });
+  const osc = type => Object.assign(ac.createOscillator(), { type });
+  const engine = osc('sawtooth');
+  audio = { ac, master, voice, noise, osc, engine, engineVol: voice(engine, 'lowpass', 400, 0), skidVol: voice(noise(), 'bandpass', 1400, 0) };
+}
+function hum(speed, drift) { // continuous engine + tyre noise
+  if (!audio) return;
+  const t = audio.ac.currentTime;
+  audio.engine.frequency.setTargetAtTime(45 + speed * 0.7, t, 0.05);
+  audio.engineVol.setTargetAtTime(playing ? 0.08 : 0, t, 0.05);
+  audio.skidVol.setTargetAtTime(playing && drift ? 0.07 : 0, t, 0.05);
+}
+function blip(src, type, freq, vol, secs) { // one-shot that fades out
+  const t = audio.ac.currentTime;
+  audio.voice(src, type, freq, vol).setTargetAtTime(0, t, secs / 4);
+  src.stop(t + secs);
+}
+function coinSound() {
+  if (!audio) return;
+  const o = audio.osc('square'), t = audio.ac.currentTime, f = 600 * 2 ** (mult / 6); // higher with the multiplier
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.setValueAtTime(f * 1.5, t + 0.07);
+  blip(o, 'lowpass', 4000, 0.08, 0.3);
+}
+function gemSound() {
+  if (!audio) return;
+  const o = audio.osc('triangle'), t = audio.ac.currentTime;
+  [523, 659, 784, 1047].forEach((f, i) => o.frequency.setValueAtTime(f, t + i * 0.08));
+  blip(o, 'lowpass', 5000, 0.25, 0.7);
+}
+function crashSound(hit) {
+  if (audio) blip(audio.noise(), 'lowpass', 500, Math.min(0.6, hit / 200), 0.4);
+}
+document.addEventListener('visibilitychange', () => audio?.ac[document.hidden ? 'suspend' : 'resume']());
+
+// --- Game ------------------------------------------------------------------
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const keys = new Set();
+const touches = new Map(); // pointer id -> 'left' or 'right'
+let touchy = matchMedia('(pointer: coarse)').matches;
+// Tuning knobs
+const START_TIME = 20, COMBO_TIME = 2.5, MAX_MULT = 5;
+const POWER = 220, DRAG = 1.4, STEER = 2.8;
+const GRIP = 5;       // how fast sideways sliding dies out: lower = more drift
+const BURST_AT = 60;  // crash speed that knocks the car's slices apart
+const BURST = 0.25;   // how far they fly
+const DRIFT_AT = 40;  // sideways speed that counts as a drift
+const timeBonus = n => Math.max(0.5, 2.5 * 0.96 ** n); // seconds for the nth coin
+
+const GEM_WAIT = 10, GEM_LIFE = 12; // seconds between gems, and how long one stays
+const GEM_WORTH = 3;  // a gem gives this many coins' worth of time
+const LEAN = 0.005;   // body roll while sliding
+
+// shadow = shadow radius, hit = how close the car can get, pad = extra clear space around it
+const KINDS = {
+  cottage: { count: 2, s: COTTAGE, shadow: 19, hit: 29, pad: 20 },
+  rock:    { count: 7, s: ROCK, shadow: 8, hit: 15, pad: 0 },
+  tree:    { count: 32, s: TREE, shadow: 10, hit: 15, pad: 0 },
+};
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let car, cam, obstacles, coins, gem, gemWait, dust, playing = false, endedAt = 0;
+let score, got, mult, comboLeft, timeLeft, bonus, bonusShown, shake;
+let best = 0;
+try { best = +localStorage.getItem('stack-racer-best') || 0; } catch {} // storage can be blocked
+
+// Random spot that is at least `gap` away from everything in `avoid`.
+function freeSpot(avoid, gap, edge = 30) {
+  let p;
+  do p = { x: edge + Math.random() * (WORLD - 2 * edge), y: edge + Math.random() * (WORLD - 2 * edge) };
+  while (avoid.some(o => dist(o, p) < gap + (o.pad || 0)));
+  return p;
+}
+
+function reset() {
+  car = { x: WORLD / 2, y: WORLD / 2, a: -Math.PI / 2, vx: 0, vy: 0, gap: 0, gapV: 0, lean: 0 };
+  cam = car.a;
+  obstacles = []; coins = []; gem = null; gemWait = GEM_WAIT;
+  for (const k of Object.values(KINDS)) for (let i = 0; i < k.count; i++) // biggest first
+    obstacles.push({ ...k, ...freeSpot([car, ...obstacles], 45 + k.pad, k.pad ? 75 : 30), a: Math.random() * 7 });
+  for (let i = 0; i < 10; i++) coins.push(freeSpot([car, ...obstacles, ...coins], 22));
+  score = got = comboLeft = bonus = bonusShown = shake = 0;
+  mult = 1; timeLeft = START_TIME; dust = [];
+  skid.clearRect(0, 0, WORLD, WORLD);
+}
+
+function endRun() {
+  playing = false;
+  endedAt = performance.now();
+  car.gap = 0; // don't freeze mid-burst on the end screen
+  hum(0, false);
+  const record = score > best;
+  if (record) {
+    best = score;
+    try { localStorage.setItem('stack-racer-best', best); } catch {}
+  }
+  $('msg').textContent = `TIME!\n\nScore ${score}\n${record ? 'New best!' : `Best ${best}`}\n\n${touchy ? 'Tap' : 'Space'} to play again`;
+  $('msg').hidden = false;
+}
+
+function collect(points, worth) {
+  if (comboLeft) mult = Math.min(MAX_MULT, mult + 1);
+  comboLeft = COMBO_TIME;
+  score += points * mult;
+  bonus = timeBonus(got) * worth;
+  timeLeft += bonus; bonusShown = 0.8;
+}
+
+function update(dt) {
+  timeLeft = Math.max(0, timeLeft - dt);
+  if (!timeLeft) return endRun();
+  comboLeft = Math.max(0, comboLeft - dt);
+  if (!comboLeft) mult = 1;
+  bonusShown = Math.max(0, bonusShown - dt);
+  shake *= Math.exp(-8 * dt);
+  car.gapV += (-180 * car.gap - 9 * car.gapV) * dt; // springy: slices fly out, snap back, settle
+  car.gap = Math.max(-0.3, car.gap + car.gapV * dt);
+
+  const on = (...k) => k.some(c => keys.has(c)) ? 1 : 0;
+  const left = [...touches.values()].includes('left'), right = [...touches.values()].includes('right');
+  const pedals = on('ArrowUp', 'KeyW') - on('ArrowDown', 'KeyS');
+  const gas = pedals || (!touchy ? 0 : left && right ? -1 : 1); // touch drives itself; both sides reverses
+  const steer = Math.max(-1, Math.min(1, on('ArrowRight', 'KeyD') - on('ArrowLeft', 'KeyA') + right - left));
+
+  // Split velocity into along-the-car and sideways. Sideways fades with grip, which makes the drift.
+  let cos = Math.cos(car.a), sin = Math.sin(car.a);
+  car.a += steer * STEER * dt * Math.max(-1, Math.min(1, (car.vx * cos + car.vy * sin) / 60));
+  cos = Math.cos(car.a); sin = Math.sin(car.a);
+  const fwd = (car.vx * cos + car.vy * sin + gas * POWER * dt) * Math.exp(-DRAG * dt);
+  const side = (car.vy * cos - car.vx * sin) * Math.exp(-GRIP * dt);
+  car.vx = cos * fwd - sin * side;
+  car.vy = sin * fwd + cos * side;
+  car.x += car.vx * dt;
+  car.y += car.vy * dt;
+
+  const drift = Math.abs(side) > DRIFT_AT;
+  if (drift) for (const w of [-6, 6]) { // rear wheels
+    const x = car.x - cos * 10 - sin * w, y = car.y - sin * 10 + cos * w;
+    skid.beginPath(); skid.moveTo(x - car.vx * dt, y - car.vy * dt); skid.lineTo(x, y); skid.stroke();
+    if (Math.random() < 30 * dt) dust.push({ x, y, life: 1 });
+  }
+  for (const d of dust) d.life -= dt * 2;
+  dust = dust.filter(d => d.life > 0);
+
+  for (const t of obstacles) {
+    const d = dist(car, t) || 1, nx = (car.x - t.x) / d, ny = (car.y - t.y) / d;
+    if (d >= t.hit) continue;
+    car.x = t.x + nx * t.hit; car.y = t.y + ny * t.hit;
+    const hit = -(car.vx * nx + car.vy * ny); // speed into it
+    if (hit <= 0) continue;
+    car.vx += nx * hit * 1.5; car.vy += ny * hit * 1.5;
+    if (hit < 30) continue; // just a scrape
+    mult = 1; comboLeft = 0;
+    shake = Math.min(6, hit / 20);
+    if (hit >= BURST_AT && !calm.matches) car.gapV = hit * BURST;
+    crashSound(hit);
+  }
+  // Stop dead against the world edge instead of storing up speed into it.
+  for (const [p, v] of [['x', 'vx'], ['y', 'vy']]) {
+    const c = Math.max(18, Math.min(WORLD - 18, car[p]));
+    if (c !== car[p]) { car[p] = c; car[v] = 0; }
+  }
+
+  coins.forEach((c, i) => {
+    if (dist(car, c) > 19) return;
+    collect(1, 1);
+    got++;
+    coinSound();
+    coins[i] = freeSpot([...obstacles, ...coins, { x: car.x, y: car.y }], 22);
+  });
+  if (gem) {
+    gem.life -= dt;
+    if (dist(car, gem) < 21) { collect(5, GEM_WORTH); gemSound(); gem = null; }
+    else if (gem.life <= 0) gem = null;
+  } else if ((gemWait -= dt) <= 0) {
+    gem = { ...freeSpot([...obstacles, ...coins, { x: car.x, y: car.y, pad: 60 }], 22), life: GEM_LIFE };
+    gemWait = GEM_WAIT;
+  }
+  car.lean = Math.max(-0.3, Math.min(0.3, side * LEAN)); // body rolls the way it slides
+  cam += (car.a - cam) * (1 - Math.exp(-3 * dt)); // camera swings round behind the car
+  hum(Math.hypot(car.vx, car.vy), drift);
+}
+
+function draw(now) {
+  const rot = -cam - Math.PI / 2; // car's forward points up the screen
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  const jolt = () => calm.matches || !playing ? 0 : Math.round((Math.random() * 2 - 1) * shake);
+  const cx = W / 2 + jolt(), cy = H * 0.68 + jolt();
+  ctx.imageSmoothingEnabled = false;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#4aa3c7';
+  ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(1, 0, 0, PITCH, cx, cy);
+  ctx.rotate(rot);
+  ctx.drawImage(GROUND, -car.x, -car.y);
+  ctx.drawImage(SKIDS, -car.x, -car.y);
+
+  const project = o => {
+    const dx = o.x - car.x, dy = o.y - car.y;
+    return { ...o, sx: cx + dx * cos - dy * sin, sy: cy + (dx * sin + dy * cos) * PITCH };
+  };
+  const items = [
+    { s: CAR, ...car, shadow: 15 },
+    ...obstacles,
+    ...coins.map(c => ({ s: COIN, ...c, a: now / 400, shadow: 5 })),
+    ...(gem && (gem.life > 3 || now % 300 < 200) ? [{ s: GEM, ...gem, a: now / 500, shadow: 5, up: 4 + Math.sin(now / 250) * 2 }] : []), // blinks before it goes
+  ].map(project).filter(o => o.sx > -26 && o.sx < W + 26 && o.sy > -20 && o.sy < H + 45)
+    .sort((a, b) => a.sy - b.sy); // far to near
+
+  ctx.fillStyle = '#0003';
+  for (const o of items) {
+    ctx.setTransform(1, 0, 0, PITCH, o.sx + 2, o.sy + 1);
+    ctx.beginPath(); ctx.arc(0, 0, o.shadow, 0, 7); ctx.fill();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const d of dust.map(project)) {
+    const size = Math.round(6 - d.life * 3);
+    ctx.fillStyle = `rgba(235, 225, 190, ${d.life * 0.7})`;
+    ctx.fillRect(Math.round(d.sx - size / 2), Math.round(d.sy - (1 - d.life) * 8 - size / 2), size, size);
+  }
+  for (const o of items) drawStack(o.s, o.sx, o.sy - (o.up || 0), o.a + rot, o.gap, o.lean);
+
+  if (gem) { // pointer at the screen edge while the gem is out of view
+    const g = project(gem), x = Math.max(10, Math.min(W - 10, g.sx)), y = Math.max(20, Math.min(H - 10, g.sy));
+    if (Math.hypot(g.sx - x, g.sy - y) > 8) {
+      ctx.setTransform(1, 0, 0, 1, x, y);
+      ctx.rotate(Math.atan2(g.sy - y, g.sx - x));
+      ctx.fillStyle = '#ff69c8';
+      ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-4, -6); ctx.lineTo(-4, 6); ctx.fill();
+    }
+  }
+
+  $('score').textContent = `Score ${score}`;
+  $('combo').textContent = mult > 1 ? `x${mult} ${'|'.repeat(Math.ceil(comboLeft / COMBO_TIME * 8))}` : '';
+  $('time').textContent = `${bonusShown ? `+${bonus.toFixed(1)} ` : ''}${Math.ceil(timeLeft)}s`;
+}
+
+function start() {
+  if (playing) return;
+  startAudio(); reset(); playing = true; $('msg').hidden = true;
+}
+let muted = false;
+function toggleMute() {
+  muted = !muted;
+  if (audio) audio.master.gain.value = muted ? 0 : 1;
+  $('mute').textContent = muted ? 'Unmute' : 'Mute';
+  $('mute').setAttribute('aria-pressed', muted);
+}
+$('mute').onclick = () => { toggleMute(); $('mute').blur(); }; // blur so Space can't press it again
+
+addEventListener('pointerdown', e => {
+  if (e.target === $('mute')) return;
+  if (e.pointerType !== 'mouse') {
+    touchy = true;
+    touches.set(e.pointerId, e.clientX < innerWidth / 2 ? 'left' : 'right');
+  }
+  if (performance.now() - endedAt > 700) start(); // don't restart on a steering tap as time runs out
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+  touches.delete(e.pointerId);
+  if (audio?.ac.state === 'suspended') audio.ac.resume(); // iOS only allows sound after a tap ends
+});
+addEventListener('contextmenu', e => e.preventDefault()); // long press while steering
+
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  keys.add(e.code);
+  if (e.code === 'Space' && !e.repeat) { touchy = false; start(); }
+  if (e.code === 'KeyM' && !e.repeat) toggleMute();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); touches.clear(); });
+
+reset();
+$('msg').textContent = `STACK RACER
+
+${touchy ? 'Hold left or right to steer\nHold both to reverse' : 'Arrows / WASD to drive'}
+Coins add time, quick ones multiply
+Pink gems are worth 5
+Crashes break your streak
+
+${touchy ? 'Tap' : 'Space'} to start`;
+let last = performance.now();
+requestAnimationFrame(function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  if (playing) update(dt);
+  draw(now);
+  requestAnimationFrame(frame);
+});
+</script>
+</html>
