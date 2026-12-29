@@ -1,0 +1,16 @@
+{
+  "name": "Stack Racer",
+  "short_name": "Stack Racer",
+  "description": "A tiny drifting game drawn with sprite stacking.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1b2b34",
+  "theme_color": "#1b2b34",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -1,16 +1,30 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2b34">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stack Racer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>Stack Racer</title>
 <style>
-  body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; background: #1b2b34; overflow: hidden;
-         font: bold clamp(12px, 3.2vw, 20px) ui-monospace, monospace;
-         touch-action: none; user-select: none; -webkit-user-select: none; color: #fff; text-shadow: 0 2px 0 #0008; }
-  main { position: relative; width: min(100vw, 160vh); }
+  body { position: fixed; inset: 0; margin: 0; background: #1b2b34; overflow: hidden;
+         font: bold 20px ui-monospace, monospace; color: #fff; text-shadow: 0 2px 0 #0008;
+         touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  /* resize() sets the size. --t/r/b/l keep the HUD clear of the notch and home bar. */
+  main { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+         --t: env(safe-area-inset-top, 0px); --r: env(safe-area-inset-right, 0px);
+         --b: env(safe-area-inset-bottom, 0px); --l: env(safe-area-inset-left, 0px); }
+  /* Phone held upright: turn the game sideways, so its left edge is the top of the phone. */
+  main.turned { transform: translate(-50%, -50%) rotate(90deg);
+         --t: env(safe-area-inset-right, 0px); --r: env(safe-area-inset-bottom, 0px);
+         --b: env(safe-area-inset-left, 0px); --l: env(safe-area-inset-top, 0px); }
   canvas { display: block; width: 100%; image-rendering: pixelated; }
-  #hud { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; justify-content: space-between; }
-  #mute { position: absolute; right: 8px; bottom: 8px; min-width: 44px; min-height: 44px; z-index: 1;
+  #hud { position: absolute; top: max(12px, var(--t)); left: max(16px, var(--l)); right: max(16px, var(--r)); display: flex; justify-content: space-between; }
+  #mute { position: absolute; right: max(8px, var(--r)); bottom: max(8px, var(--b)); min-width: 44px; min-height: 44px; z-index: 1;
           font: inherit; color: inherit; background: #0006; border: 0; border-radius: 6px; padding: 0 10px; }
   #combo { color: #ffe164; }
   #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; white-space: pre-line; background: #0006; }
@@ -25,7 +39,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const ctx = $('c').getContext('2d');
-const W = 320, H = 200, WORLD = 600;
+const H = 200, WORLD = 600;
+let W = 320; // follows the screen shape, see resize()
 const PITCH = 0.6; // vertical squash: 1 = straight down, lower = flatter view
 
 // --- Sprite stacking -------------------------------------------------------
@@ -169,12 +184,16 @@ function gemSound() {
 function crashSound(hit) {
   if (audio) blip(audio.noise(), 'lowpass', 500, Math.min(0.6, hit / 200), 0.4);
 }
-document.addEventListener('visibilitychange', () => audio?.ac[document.hidden ? 'suspend' : 'resume']());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) letGo();
+  audio?.ac[document.hidden ? 'suspend' : 'resume']().catch(() => {}); // iOS may refuse until the next tap
+});
 
 // --- Game ------------------------------------------------------------------
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const keys = new Set();
 const touches = new Map(); // pointer id -> 'left' or 'right'
+const letGo = () => { keys.clear(); touches.clear(); };
 let touchy = matchMedia('(pointer: coarse)').matches;
 // Tuning knobs
 const START_TIME = 20, COMBO_TIME = 2.5, MAX_MULT = 5;
@@ -390,13 +409,13 @@ addEventListener('pointerdown', e => {
   if (e.target === $('mute')) return;
   if (e.pointerType !== 'mouse') {
     touchy = true;
-    touches.set(e.pointerId, e.clientX < innerWidth / 2 ? 'left' : 'right');
+    touches.set(e.pointerId, (turned ? e.clientY < innerHeight / 2 : e.clientX < innerWidth / 2) ? 'left' : 'right');
   }
   if (performance.now() - endedAt > 700) start(); // don't restart on a steering tap as time runs out
 });
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
   touches.delete(e.pointerId);
-  if (audio?.ac.state === 'suspended') audio.ac.resume(); // iOS only allows sound after a tap ends
+  if (audio && audio.ac.state !== 'running') audio.ac.resume().catch(() => {}); // iOS only allows sound after a tap ends
 });
 addEventListener('contextmenu', e => e.preventDefault()); // long press while steering
 
@@ -407,7 +426,28 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM' && !e.repeat) toggleMute();
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); touches.clear(); });
+addEventListener('blur', letGo);
+
+// Fit the screen: always 200 pixels tall, as wide as the screen's shape allows.
+// iOS can't lock a web app to landscape, so on an upright phone we turn the game instead.
+let turned = false;
+function resize() {
+  const { width, height } = document.body.getBoundingClientRect(), main = document.querySelector('main');
+  if (!width || !height) return;
+  turned = matchMedia('(pointer: coarse)').matches && height > width;
+  const long = turned ? height : width, short = turned ? width : height;
+  const shape = Math.max(1.6, Math.min(2.2, long / short));
+  W = $('c').width = Math.round(H * shape);
+  const size = Math.min(long, short * W / H);
+  main.classList.toggle('turned', turned);
+  main.style.width = `${size}px`;
+  main.style.fontSize = `${Math.max(12, Math.min(20, size * 0.032))}px`;
+  touches.clear(); // sides may have swapped
+}
+new ResizeObserver(resize).observe(document.body);
+resize();
+
+if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.js').catch(() => {}); // offline play
 
 reset();
 $('msg').textContent = `STACK RACER
