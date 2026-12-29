@@ -854,6 +854,9 @@ requestAnimationFrame(function frame(now) {
   for (const d of dust) d.life -= dt * 1.4;
   dust = dust.filter(d => d.life > 0);
   if (screen === 'town') updateTown(dt);
+  const road = screen === 'quiz' && quiz?.rainbow, rev = road ? (road.times.length - road.pos) * 130 : Math.abs(car.speed);
+  playing = screen === 'town' || rev > 5 && !!road; // the engine is silent everywhere else, so the voice is clear
+  hum(rev, false);
   if ((screen === 'quiz' || screen === 'done') && quiz) {
     quiz.rainbow ? drawRainbow(now, dt) : drawHouse(now);
     if (screen === 'done' && quiz.party && now > nextFirework) { nextFirework = now + 450; burst(W * (0.08 + Math.random() * 0.4), 30 + Math.random() * 70, 30); }
