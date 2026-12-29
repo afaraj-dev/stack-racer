@@ -152,7 +152,7 @@ function endRun() {
     try { localStorage.setItem('stack-racer-best', best); } catch {}
   }
   $('msg').textContent = `TIME!\n\nScore ${score}\n${record ? 'New best!' : `Best ${best}`}\n\n${touchy ? 'Tap' : 'Space'} to play again`;
-  $('msg').hidden = $('home').hidden = false;
+  $('msg').hidden = false;
 }
 
 function collect(points, worth) {
@@ -295,9 +295,13 @@ function draw(now) {
 function start() {
   if (playing) return;
   startAudio(); reset(); playing = true;
-  $('msg').hidden = $('pick').hidden = $('home').hidden = true;
+  $('msg').hidden = $('pick').hidden = true;
+  $('home').hidden = false;
 }
-function showHome() {
+function showHome() { // also leaves a run part-way
+  playing = false;
+  car.gap = 0;
+  hum(0, false);
   $('msg').hidden = $('home').hidden = true;
   $('pick').hidden = false;
 }
