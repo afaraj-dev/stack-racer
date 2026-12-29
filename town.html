@@ -1,0 +1,866 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2b34">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Times Table Town</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  body { font: bold 20px ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; }
+  main { container-type: size; overflow: hidden; --ink: #2b2350; }
+  button { font: inherit; color: var(--ink); text-shadow: none; min-width: 64px; min-height: 64px; padding: 0 12px; background: #fff; border: 0;
+           border-radius: 20px; box-shadow: 0 5px 0 #0003, inset 0 -4px 0 #0001; cursor: pointer; touch-action: none; }
+  button:active { transform: translateY(4px); box-shadow: 0 1px 0 #0003; }
+  :focus-visible { outline: 4px solid #2b2350; outline-offset: 2px; box-shadow: 0 0 0 8px #ffe164; }
+  small { font-size: 0.75em; }
+  section { position: absolute; inset: 0; padding: calc(max(8px, var(--t)) + 68px) max(12px, var(--r)) max(12px, var(--b)) max(12px, var(--l)); }
+  main:not([data-screen=who]) #who, main:not([data-screen=new]) #new, main:not([data-screen=map]) #map, main:not([data-screen=quiz]) #quiz,
+  main:not([data-screen=done]) #done, main:not([data-screen=garage]) #garage, main:not([data-screen=town]) :is(#labels, #mapBtn),
+  main:is([data-screen=who], [data-screen=new]) #stars { display: none; }
+
+  #bar { position: absolute; z-index: 2; top: max(8px, var(--t)); left: max(12px, var(--l)); right: max(12px, var(--r)); display: flex; gap: 8px; align-items: center; pointer-events: none; }
+  #bar > * { pointer-events: auto; }
+  #back, #mute { font-size: 1.6em; padding: 0; }
+  #stars { background: #fff; color: var(--ink); text-shadow: none; padding: 8px 14px; border-radius: 99px; }
+  #mapBtn { margin-left: auto; background: #ffd23f; }
+
+  #msg { position: absolute; z-index: 3; left: 50%; bottom: max(16px, var(--b)); transform: translateX(-50%); width: max-content; max-width: 80%; text-align: center;
+         background: #fff; color: var(--ink); text-shadow: none; padding: 12px 22px; border-radius: 24px; pointer-events: none; animation: pop 0.3s; }
+  #msg:empty { display: none; }
+
+  /* Number and animal floating over each house */
+  #labels { position: absolute; inset: 0; pointer-events: none; }
+  #labels b { position: absolute; left: 0; top: 0; display: flex; align-items: center; white-space: nowrap; padding: 2px 10px; border: 3px solid #fff; border-radius: 99px; background: var(--c); font-size: 1.3em; }
+  #labels .next { animation: glow 1s infinite alternate; }
+
+  #who, #new, #map { background: linear-gradient(#5ac8fae0, #b28dffe0); }
+  h1 { margin: 0; text-align: center; font-size: 1.6em; }
+  #who h1, #new h1, #map h1 { position: absolute; top: calc(max(8px, var(--t)) + 12px); left: 180px; right: 180px; }
+  #map h1 { left: 270px; right: 12px; }
+  #kids { height: 100%; display: flex; gap: 14px; justify-content: center; align-items: center; }
+  .kid { position: relative; }
+  .kid > button:first-child, #add { width: 19cqw; max-width: 170px; height: 46cqh; display: grid; place-content: center; justify-items: center; gap: 4px; background: var(--c, #fff); color: #fff; text-shadow: 0 2px 0 #0006; border: 5px solid #fff; }
+  #add { color: var(--ink); text-shadow: none; }
+  .kid i, #add i { font-style: normal; font-size: 3em; line-height: 1.1; animation: bob 2s infinite ease-in-out; }
+  .bin { position: absolute; left: 50%; bottom: -34px; translate: -50%; font-size: 0.9em; background: linear-gradient(#ff6b6b 0 0) no-repeat 0 / 0 100% #fff; }
+  .bin.held { background-size: 100% 100%; transition: background-size 3s linear; }
+
+  #new form { height: 100%; display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-content: center; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1; }
+  .row button { font-size: 1.5em; padding: 0; }
+  .row button.level { font-size: 1em; flex: 1; padding: 0 10px; }
+  .row .swatch { background: var(--c); color: #fff; }
+  [aria-pressed=true]:not(#mute) { outline: 5px solid var(--ink); outline-offset: -1px; box-shadow: 0 0 0 7px #ffe164; }
+  #faces { grid-column: 1 / -1; }
+  #go { grid-column: 2; grid-row: 2 / 4; align-self: center; font-size: 1.6em; min-height: 136px; background: #3ddc84; }
+
+  #houses { height: 100%; display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: 1fr 1fr; gap: 10px; }
+  #houses button { display: grid; place-content: center; justify-items: center; padding: 4px; background: var(--c); color: #fff; text-shadow: 0 2px 0 #0006; border: 4px solid #fff; }
+  #houses i { font-style: normal; font-size: 1.7em; line-height: 1.1; }
+  #houses .asleep i { filter: grayscale(0.8); }
+  .panes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+  .panes s { width: 11px; height: 11px; border-radius: 3px; background: #0006; border: 1px solid #fff8; box-sizing: border-box; }
+  .panes s.lit { background: #ffe164; border-color: #fff; box-shadow: 0 0 6px #ffe164; }
+
+  /* Question screen: house on the left (canvas), question and answers on the right */
+  #quiz { padding-top: max(8px, var(--t)); display: grid; grid-template-columns: 1fr 46%; pointer-events: none; }
+  #quiz button { pointer-events: auto; }
+  #pet { position: absolute; left: max(12px, var(--l)); bottom: max(12px, var(--b)); padding: 0; background: none; box-shadow: none; font-size: 15cqh; line-height: 1; }
+  #pet span { display: block; animation: bob 2s infinite ease-in-out; }
+  #pet.happy span { animation: hop 0.35s 2; }
+  #pet.sleepy::after { content: '💤'; position: absolute; right: -0.4em; top: -0.3em; font-size: 0.5em; animation: bob 3s infinite ease-in-out; }
+  #pet.party span { animation: dance 0.6s infinite; }
+  #hint { position: absolute; left: calc(max(12px, var(--l)) + 17cqh); bottom: calc(max(12px, var(--b)) + 34px); max-width: 30%; background: #fff; color: var(--ink); text-shadow: none; padding: 8px 14px; border-radius: 18px 18px 18px 2px; animation: pop 0.3s; }
+  #hint:empty { display: none; }
+  #lights { position: absolute; left: calc(max(12px, var(--l)) + 17cqh); bottom: max(12px, var(--b)); background: #0005; padding: 5px 8px; border-radius: 10px; display: flex; gap: 4px; }
+  #lights s { width: 15px; height: 15px; }
+  #ask { grid-column: 2; display: grid; align-content: center; gap: 1.5cqh; }
+  #q { text-align: center; font-size: clamp(36px, 15cqh, 90px); line-height: 1.05; white-space: nowrap; }
+  #q.in { animation: pop 0.3s; }
+  #q u { text-decoration: none; display: inline-block; min-width: 1.1em; color: #ffe164; }
+  #count { min-height: 1.2em; text-align: center; font-size: 0.85em; }
+  #count:empty { display: none; }
+  #answers { display: grid; gap: 8px; grid-template-columns: repeat(4, 1fr); }
+  #answers.pick { grid-template-columns: repeat(3, 1fr); }
+  #answers button { font-size: max(26px, 8cqh); padding: 0; min-width: 0; }
+  #answers.pick button { min-height: 34cqh; font-size: max(34px, 12cqh); color: #fff; text-shadow: 0 3px 0 #0005; }
+  #answers.pick button:nth-child(1) { background: #e8466a; } #answers.pick button:nth-child(2) { background: #2a83e0; } #answers.pick button:nth-child(3) { background: #7a4be0; }
+  #answers .tool { background: #ffd23f; }
+  #answers button.yes { background: #16a34a !important; color: #fff; }
+  .no { animation: wiggle 0.4s; }
+
+  #done { display: grid; grid-template-columns: 1fr 50%; }
+  #done > div { grid-column: 2; align-self: center; display: grid; gap: 12px; background: #fff; color: var(--ink); text-shadow: none; padding: 18px; border-radius: 28px; text-align: center; animation: pop 0.4s; }
+  #done p { margin: 0; white-space: pre-line; }
+  #done .row { justify-content: center; }
+  #done .row button { font-size: 1.1em; padding: 0 18px; background: #ffd23f; flex: 1; }
+  #again { background: #3ddc84 !important; }
+
+  #garage { padding-top: max(8px, var(--t)); display: grid; grid-template-columns: 1fr 54%; pointer-events: none; }
+  #garage > div { grid-column: 2; align-self: center; display: grid; gap: 10px; pointer-events: auto; }
+  #tabs button { font-size: 1.6em; }
+  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #items button { min-height: 26cqh; font-size: 0.85em; padding: 4px; }
+  #items i { display: block; font-style: normal; font-size: 2em; line-height: 1.2; }
+  #items em { display: inline-block; width: 1em; height: 1em; border-radius: 50%; background: var(--c); }
+
+  @keyframes bob { 50% { transform: translateY(-8%); } }
+  @keyframes hop { 50% { transform: translateY(-45%) scale(1.1, 0.95); } }
+  @keyframes dance { 25% { transform: rotate(-16deg) translateY(-12%); } 75% { transform: rotate(16deg) translateY(-12%); } }
+  @keyframes pop { from { scale: 0.6; opacity: 0; } 70% { scale: 1.08; } }
+  @keyframes wiggle { 25%, 75% { translate: -8px; } 50% { translate: 8px; } }
+  @keyframes glow { to { box-shadow: 0 0 0 6px #ffe164; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+<main data-screen="who">
+  <canvas id="c" width="320" height="200"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <nav id="bar">
+    <button id="back" type="button" aria-label="Back">🏠</button>
+    <button id="mute" type="button" aria-label="Mute" aria-pressed="false" data-on="🔊" data-off="🔇">🔊</button>
+    <span id="stars"></span>
+    <button id="mapBtn" type="button">🗺️ Map</button>
+  </nav>
+  <section id="who"><h1>Who's playing?</h1><div id="kids"></div></section>
+  <section id="new"><h1>Make your player</h1>
+    <form>
+      <div class="row" id="faces"></div>
+      <div class="row" id="colours"></div>
+      <div class="row" id="levels"></div>
+      <button id="go">Go!</button>
+    </form>
+  </section>
+  <section id="map"><h1>Pick a house</h1><div id="houses"></div></section>
+  <section id="quiz">
+    <button id="pet" type="button" aria-label="Ask for a hint"><span></span></button>
+    <div id="hint" role="status"></div>
+    <div id="lights" class="panes"></div>
+    <div id="ask"><div id="q" aria-live="polite"></div><div id="count"></div><div id="answers"></div></div>
+  </section>
+  <section id="done"><div><h1 id="doneTitle"></h1><p id="doneText"></p>
+    <div class="row"><button id="again" type="button">Again</button><button id="leave" type="button">Town</button></div></div></section>
+  <section id="garage"><div><div id="tabs"></div><div id="items"></div></div></section>
+  <div id="msg" role="status"></div>
+</main>
+<script src="shared.js"></script>
+<script src="learn.js"></script>
+<script>
+const main = document.querySelector('main');
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const button = (props, ...kids) => el('button', { type: 'button', ...props }, ...kids);
+const TWO_PI = Math.PI * 2;
+
+// --- The houses ------------------------------------------------------------
+const HOUSES = [ // index 0 is table 1
+  ['🐌', [226, 72, 72]], ['🦆', [235, 125, 40]], ['🐦', [200, 145, 10]], ['🐢', [60, 160, 75]], ['🐠', [20, 155, 150]],
+  ['🐝', [45, 130, 225]], ['🐞', [90, 85, 215]], ['🐙', [150, 75, 205]], ['🐱', [215, 65, 155]], ['🦀', [150, 90, 55]],
+].map(([pet, rgb], i) => ({ table: i + 1, pet, rgb, css: `rgb(${rgb})` }));
+
+// The cottage's shape in code, so its roof colour, greyness and ten windows can change. The door faces +x.
+function houseStack([r, g, b], lit) {
+  const count = lit.filter(Boolean).length, colour = count === 10 ? 1 : 0.1 + count * 0.06; // grey while asleep
+  const wake = (rgb, much = colour) => {
+    const grey = (rgb[0] + rgb[1] + rgb[2]) / 3;
+    return rgb.map(v => grey + (v - grey) * much);
+  };
+  const [WALL, WOOD, STONE, DOOR] = [[250, 236, 205], [122, 82, 58], [145, 143, 150], [130, 70, 50]].map(c => wake(c));
+  const TILE = wake([r, g, b]), TILE2 = TILE.map(v => v * 0.85), RIDGE = TILE.map(v => Math.min(255, v * 1.2));
+  const glass = i => lit[i] ? [255, 226, 90] : [70, 85, 115];
+  return makeStack(26, 30, 30, (x, y, z) => {
+    const s = 25 - x, edge = Math.min(y, 29 - y), far = y > 14 ? 1 : 0;
+    if (z > 25) return s >= 16 && s <= 19 && edge >= 13 ? STONE : undefined;
+    if (z > 11) {
+      if (edge < z - 11) return;
+      if ((s === 0 || s === 25) && edge >= z - 9) return WALL; // gable
+      return z === 25 ? RIDGE : z % 3 === 0 || (s + (z / 3 | 0) * 2) % 5 === 0 ? TILE2 : TILE;
+    }
+    if (s < 1 || s > 24 || edge < 2) return;
+    const end = s === 1 || s === 24, pane = z >= 6 && z <= 8;
+    if (end && z >= 5 && z <= 9 && edge >= 5 && edge <= 9) // windows 0-1 beside the door, 2-3 at the back
+      return pane && edge > 5 && edge < 9 ? glass((s === 1 ? 0 : 2) + far) : WOOD;
+    if (s === 1 && edge >= 12 && z < 9) return DOOR;
+    if (!end && edge === 2 && z >= 5 && z <= 9 && (s - 3) % 7 < 5 && s < 22) // windows 4-9, three along each side
+      return pane && (s - 3) % 7 % 4 ? glass(4 + far * 3 + ((s - 3) / 7 | 0)) : WOOD;
+    return z < 2 ? STONE : z === 2 || z === 11 ? WOOD : WALL;
+  });
+}
+
+// --- Other models ----------------------------------------------------------
+const RAINBOW = [[235, 70, 80], [250, 150, 50], [250, 220, 70], [80, 200, 110], [70, 150, 240], [160, 95, 220]];
+const gate = grey => makeStack(7, 56, 29, (x, y, z) => {
+  const c = RAINBOW[(28 - Math.hypot(y - 27.5, z)) / 2 | 0];
+  if (Math.hypot(y - 27.5, z) >= 28 || !c) return;
+  return grey ? c.map(v => 110 + v * 0.25) : c;
+});
+const GATE = gate(false), GATE_SHUT = gate(true);
+const GARAGE = makeStack(30, 34, 20, (x, y, z) => {
+  if (z > 16) return (y >> 2) % 2 ? [255, 255, 255] : [240, 90, 90]; // striped roof
+  if (x < 2 || x > 27 || y < 2 || y > 31) return;
+  if (x === 27 && y > 6 && y < 27 && z < 13) return z % 3 ? [120, 135, 160] : [90, 100, 125]; // shutter
+  return [255, 205, 80];
+});
+const HATS = {
+  cone: makeStack(11, 11, 12, (x, y, z) => Math.hypot(x - 5, y - 5) > 5 - z * 0.42 ? undefined : (z + x) % 4 < 2 ? [255, 90, 160] : [255, 225, 90]),
+  top: makeStack(13, 13, 9, (x, y, z) => Math.hypot(x - 6, y - 6) > (z < 1 ? 6.5 : 4.3) ? undefined : z === 2 || z === 3 ? [220, 50, 60] : [65, 60, 85]),
+  propeller: makeStack(13, 13, 8, (x, y, z) => {
+    if (z > 5) return Math.abs(y - 6) < 2 ? [255, 90, 90] : undefined;
+    if (z > 3) return Math.hypot(x - 6, y - 6) < 1.5 ? [80, 80, 90] : undefined;
+    return Math.hypot(x - 6, y - 6) > 5.5 - z * 0.7 ? undefined : (x > 6) === (y > 6) ? [70, 150, 240] : [255, 215, 70];
+  }),
+  crown: makeStack(12, 12, 7, (x, y, z) => {
+    const r = Math.hypot(x - 5.5, y - 5.5), a = Math.atan2(y - 5.5, x - 5.5);
+    if (r > 6 || r < 3.8 || (z > 3 && Math.cos(a * 5) < (z - 4) * 0.4)) return;
+    return z === 2 && Math.cos(a * 5) > 0.7 ? [230, 50, 90] : [255, 205, 50];
+  }),
+};
+
+const ITEMS = {
+  car: [
+    { id: 'red', name: 'Red', cost: 0, css: '#e13c37' }, { id: 'orange', name: 'Orange', cost: 20, css: '#ff8a1f' }, { id: 'green', name: 'Green', cost: 30, css: '#1fbf4a' },
+    { id: 'blue', name: 'Blue', cost: 40, css: '#1f78ff' }, { id: 'purple', name: 'Purple', cost: 50, css: '#8a3cf0' }, { id: 'pink', name: 'Pink', cost: 60, css: '#ff3ca8' }],
+  hat: [
+    { id: '', name: 'No hat', cost: 0, icon: '🚗' }, { id: 'cone', name: 'Party', cost: 25, icon: '🥳' }, { id: 'top', name: 'Top hat', cost: 45, icon: '🎩' },
+    { id: 'propeller', name: 'Propeller', cost: 70, icon: '🚁' }, { id: 'crown', name: 'Crown', cost: 100, icon: '👑' }],
+  trail: [
+    { id: '', name: 'Dust', cost: 0, icon: '💨' }, { id: 'stars', name: 'Stars', cost: 30, icon: '✨' }, { id: 'bubbles', name: 'Bubbles', cost: 50, icon: '🫧' },
+    { id: 'rainbow', name: 'Rainbow', cost: 80, icon: '🌈' }],
+};
+const TABS = { car: '🎨', hat: '🎩', trail: '✨' };
+
+const carCache = {};
+function carStack() { // the kid's car: car.png recoloured, with the hat as extra slices on top
+  if (!CAR.length) return CAR; // still loading
+  const { car: id, hat } = kid ?? { car: 'red', hat: '' };
+  return carCache[id + hat] ??= [...CAR.map(s => {
+    if (id === 'red') return s;
+    const c = el('canvas', { width: s.width, height: s.height }), g = c.getContext('2d');
+    g.drawImage(s, 0, 0);
+    g.globalCompositeOperation = 'hue';
+    g.fillStyle = ITEMS.car.find(i => i.id === id).css;
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(s, 0, 0);
+    return c;
+  }), ...(HATS[hat] ?? [])];
+}
+
+// Like drawStack, but k times bigger and still solid.
+function drawBig(slices, sx, sy, angle, k) {
+  slices.forEach((s, z) => {
+    for (let i = 0; i < k; i++) {
+      ctx.setTransform(k, 0, 0, k * PITCH, Math.round(sx), Math.round(sy) - z * k - i);
+      ctx.rotate(angle);
+      ctx.drawImage(s, -s.width / 2, -s.height / 2);
+    }
+  });
+}
+
+// --- Players, saved on this device only ------------------------------------
+const SAVE = 'times-table-town', MAX_KIDS = 4;
+const FACES = { '🦁': 'Lion', '🐼': 'Panda', '🦊': 'Fox', '🐸': 'Frog', '🐵': 'Monkey', '🦄': 'Unicorn', '🐯': 'Tiger', '🐰': 'Rabbit' };
+const COLOURS = { Red: '#e8466a', Orange: '#e87a1c', Green: '#2a9d4e', Blue: '#2a83e0', Purple: '#7a4be0' };
+let kids = [], kid = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVE));
+  if (Array.isArray(saved)) kids = saved.filter(k => k?.facts && FACES[k.face] && QUICK[k.level]).slice(0, MAX_KIDS);
+} catch {} // storage can be blocked; the game still plays
+function save() { try { localStorage.setItem(SAVE, JSON.stringify(kids)); } catch {} }
+
+// --- Sound and voice -------------------------------------------------------
+function tune(notes, type = 'triangle', vol = 0.25, gap = 0.08) {
+  if (!audio) return;
+  const o = audio.osc(type), t = audio.ac.currentTime;
+  notes.forEach((f, i) => o.frequency.setValueAtTime(f, t + i * gap));
+  blip(o, 'lowpass', 5000, vol, notes.length * gap + 0.35);
+}
+function say(text) {
+  if (muted || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang: 'en-US', rate: 0.9 }));
+}
+addEventListener('click', startAudio, true);
+$('mute').addEventListener('click', () => window.speechSynthesis?.cancel());
+
+// --- Screens ---------------------------------------------------------------
+let screen = 'who', toastTimer;
+function show(name) {
+  main.dataset.screen = screen = name;
+  $('msg').textContent = '';
+  $('back').textContent = name === 'who' ? '🏠' : '⬅️';
+  aim = null;
+  letGo();
+  $('stars').textContent = `⭐ ${kid?.stars ?? 0}`;
+}
+function toast(text) {
+  $('msg').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('msg').textContent = ''; }, 2500);
+}
+function wiggle(node) {
+  node.classList.remove('no');
+  void node.offsetWidth; // restart the animation
+  node.classList.add('no');
+}
+function goBack() {
+  if (screen === 'who') location.href = './';
+  else if (screen === 'new' || screen === 'town') showKids();
+  else showTown();
+}
+$('back').onclick = goBack;
+$('mapBtn').onclick = showMap;
+
+function showKids() {
+  kid = null;
+  $('kids').replaceChildren(...kids.map(k => {
+    const bin = button({ className: 'bin', textContent: '🗑️', ariaLabel: `Hold for 3 seconds to delete ${FACES[k.face]}` });
+    let timer;
+    const hold = () => {
+      if (timer) return;
+      bin.classList.add('held');
+      timer = setTimeout(() => { kids = kids.filter(o => o !== k); save(); showKids(); }, 3000);
+    };
+    const release = () => { clearTimeout(timer); timer = 0; bin.classList.remove('held'); };
+    bin.onpointerdown = hold;
+    bin.onkeydown = e => { if (e.code === 'Enter' || e.code === 'Space') hold(); };
+    bin.onpointerup = bin.onpointerleave = bin.onpointercancel = bin.onkeyup = bin.onblur = release;
+    bin.onclick = () => toast('Hold for 3 seconds to delete');
+    const pick = button({ ariaLabel: `${FACES[k.face]}, ${k.stars} stars`, onclick: () => play(k) }, el('i', { textContent: k.face }), `⭐ ${k.stars}`, el('small', { textContent: `${allWindows(k.facts)} / 100` }));
+    pick.style.setProperty('--c', COLOURS[k.colour]);
+    return el('div', { className: 'kid' }, pick, bin);
+  }), ...(kids.length < MAX_KIDS ? [button({ id: 'add', onclick: showNew }, el('i', { textContent: '➕' }), 'New player')] : []));
+  show('who');
+}
+
+const draft = {};
+function showNew() {
+  const used = kids.map(k => k.face);
+  Object.assign(draft, { face: Object.keys(FACES).find(f => !used.includes(f)), colour: Object.keys(COLOURS)[kids.length], level: 'starter' });
+  const choose = (box, key, options) => $(box).replaceChildren(...options.map(([value, props, ...inside]) => {
+    const b = button({ ...props, ariaPressed: draft[key] === value }, ...inside);
+    b.onclick = () => { draft[key] = value; for (const o of $(box).children) o.ariaPressed = o === b; };
+    return b;
+  }));
+  choose('faces', 'face', Object.entries(FACES).filter(([f]) => !used.includes(f)).map(([f, name]) => [f, { textContent: f, ariaLabel: name }]));
+  choose('colours', 'colour', Object.keys(COLOURS).map(c => [c, { className: 'swatch', ariaLabel: c }]));
+  [...$('colours').children].forEach(b => b.style.setProperty('--c', COLOURS[b.ariaLabel]));
+  choose('levels', 'level', [
+    ['starter', { className: 'level' }, '🐣 Starter', el('br'), el('small', { textContent: 'Reads aloud, more time' })],
+    ['racer', { className: 'level' }, '🚀 Racer', el('br'), el('small', { textContent: 'I know some already' })]]);
+  show('new');
+}
+document.querySelector('form').onsubmit = e => {
+  e.preventDefault();
+  const k = { ...draft, facts: {}, stars: 0, own: [], car: 'red', hat: '', trail: '', rainbow: null };
+  kids.push(k);
+  save();
+  play(k);
+};
+
+function play(k) {
+  kid = k;
+  for (const h of HOUSES) dress(h);
+  Object.assign(car, { x: 320, y: 415, a: -Math.PI / 2, speed: 0 });
+  cam = car.a;
+  armed = true;
+  say('Hello!'); // also lets iOS speak later, outside a tap
+  showTown();
+  toast(touchy ? 'Touch where you want to drive!' : 'Drive with the arrow keys, or hold the mouse');
+}
+function dress(h) { // redraw a house after its windows change
+  h.lit = windows(kid.facts, h.table);
+  h.awake = !h.lit.includes(false);
+  h.s = houseStack(h.rgb, h.lit);
+}
+const panes = lit => lit.map(on => el('s', { className: on ? 'lit' : '' }));
+
+function showMap() {
+  $('houses').replaceChildren(...HOUSES.map(h => {
+    const count = h.lit.filter(Boolean).length;
+    const b = button({ className: h.awake ? '' : 'asleep', ariaLabel: `Table ${h.table}, ${count} of 10 windows lit`, onclick: () => enter(h) },
+      el('span', {}, el('i', { textContent: h.pet }), ` ${h.table}`), el('span', { className: 'panes' }, ...panes(h.lit)));
+    b.style.setProperty('--c', h.css);
+    return b;
+  }), ...[SHOP, ARCH].map(p => {
+    const b = button({ onclick: () => enter(p) }, el('i', { textContent: p.icon }), el('small', { textContent: p.name }));
+    b.style.setProperty('--c', p.css);
+    return b;
+  }));
+  show('map');
+}
+
+// --- The town --------------------------------------------------------------
+const TOWN = 640, TOP_SPEED = 95, TURN = 3;
+const RAINBOW_OPENS = 10; // lit windows
+const SHOP = { name: 'Garage', icon: '🔧', css: '#e8466a', x: 235, y: 290, a: Math.PI / 2, s: GARAGE, shadow: 20, hit: 27 };
+const ARCH = { name: 'Rainbow Road', icon: '🌈', css: '#7a4be0', x: 405, y: 300, a: Math.PI / 2, s: GATE, shadow: 0, hit: 0 };
+[[180, 80], [320, 80], [460, 80], [560, 240], [560, 400], [460, 560], [320, 560], [180, 560], [80, 400], [80, 240]].forEach(([x, y], i) =>
+  Object.assign(HOUSES[i], { x, y, a: y === 80 ? Math.PI / 2 : y === 560 ? -Math.PI / 2 : x === 560 ? Math.PI : 0, shadow: 19, hit: 26 }));
+const PLACES = [...HOUSES, SHOP, ARCH];
+for (const p of PLACES) { // the doorstep that opens it
+  const out = p === ARCH ? 0 : 42;
+  p.pad = { x: p.x + Math.cos(p.a) * out, y: p.y + Math.sin(p.a) * out };
+  p.label = el('b', { textContent: p.table ? `${p.pet} ${p.table}` : p.icon });
+  p.label.style.setProperty('--c', p.css);
+  $('labels').append(p.label);
+}
+const TREES = [[60, 60], [100, 45], [45, 105], [580, 60], [540, 45], [595, 110], [60, 580], [45, 535], [105, 595], [580, 580], [540, 595], [595, 535],
+  [250, 65], [390, 65], [250, 575], [390, 575], [575, 320], [65, 320], [320, 215], [215, 215], [425, 215], [215, 425], [425, 425]]
+  .map(([x, y], i) => ({ x, y, a: i, s: TREE, shadow: 10, hit: 15 }));
+
+const LAND = el('canvas', { width: TOWN, height: TOWN });
+{
+  const g = LAND.getContext('2d');
+  for (let y = 0; y < TOWN; y += 40) for (let x = 0; x < TOWN; x += 40) {
+    g.fillStyle = (x + y) / 40 % 2 ? '#8ad96b' : '#80d062';
+    g.fillRect(x, y, 40, 40);
+  }
+  const flowers = ['#fff', '#ff8fc8', '#ffe164', '#ff7b6b', '#b89bff'];
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = i % 3 ? '#6bbf52' : flowers[i % 5];
+    g.fillRect(Math.random() * TOWN | 0, Math.random() * TOWN | 0, 3, 3);
+  }
+  g.lineCap = 'round';
+  g.strokeStyle = '#f3dfa8'; g.lineWidth = 22; // paths to the doorsteps
+  for (const p of PLACES) {
+    g.beginPath(); g.moveTo(p.pad.x, p.pad.y);
+    if (p.table) g.lineTo(p.pad.x + Math.cos(p.a) * 25, p.pad.y + Math.sin(p.a) * 25); else g.lineTo(p.x, 470);
+    g.stroke();
+  }
+  const road = () => { g.beginPath(); g.roundRect(150, 150, 340, 340, 50); g.stroke(); };
+  g.strokeStyle = '#fff'; g.lineWidth = 50; road();
+  g.strokeStyle = '#8d86a8'; g.lineWidth = 44; road();
+  g.strokeStyle = '#ffe9a0'; g.lineWidth = 3; g.setLineDash([12, 14]); road(); g.setLineDash([]);
+  for (const p of PLACES) {
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(p.pad.x, p.pad.y, 14, 0, TWO_PI); g.fill();
+    g.fillStyle = p.css; g.beginPath(); g.arc(p.pad.x, p.pad.y, 10, 0, TWO_PI); g.fill();
+  }
+  g.strokeStyle = '#ffd98a'; g.lineWidth = 12; g.strokeRect(6, 6, TOWN - 12, TOWN - 12);
+}
+
+const car = { x: 320, y: 415, a: -Math.PI / 2, speed: 0 };
+let cam = car.a, aim = null, armed = true, dust = [], next;
+const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Hold anywhere and the car drives towards your finger (or the mouse).
+function pointAt(e) {
+  const r = main.getBoundingClientRect(), u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
+  aim = turned ? { x: v * W, y: (1 - u) * H } : { x: u * W, y: v * H };
+}
+$('c').onpointerdown = e => { if (screen === 'town') { $('c').setPointerCapture(e.pointerId); pointAt(e); } };
+$('c').onpointermove = e => { if (aim) pointAt(e); };
+$('c').onpointerup = $('c').onpointercancel = () => { aim = null; };
+addEventListener('blur', () => { aim = null; });
+addEventListener('contextmenu', e => e.preventDefault());
+
+function showTown() {
+  quiz = null;
+  ARCH.s = allWindows(kid.facts) >= RAINBOW_OPENS ? GATE : GATE_SHUT;
+  const now = Date.now(), due = h => h.lit.filter((_, i) => { const f = kid.facts[factKey(h.table, i + 1)]; return f && isDue(f, now); }).length;
+  next = EASY_FIRST.map(t => HOUSES[t - 1]).find(h => !h.awake) ?? [...HOUSES].sort((a, b) => due(b) - due(a))[0];
+  for (const h of HOUSES) h.label.classList.toggle('next', h === next);
+  show('town');
+}
+
+function enter(p) {
+  Object.assign(car, { ...p.pad, a: p.a, speed: 0 }); // parked, facing out for later
+  cam = car.a;
+  armed = false;
+  if (p === SHOP) return showGarage();
+  if (p === ARCH) {
+    const lit = allWindows(kid.facts);
+    if (lit >= RAINBOW_OPENS) return startRainbow();
+    if (screen !== 'town') showTown();
+    return toast(`🌈 Light ${RAINBOW_OPENS - lit} more window${RAINBOW_OPENS - lit === 1 ? '' : 's'} to open Rainbow Road!`);
+  }
+  startHouse(p);
+}
+
+function updateTown(dt) {
+  const on = (...k) => k.some(c => keys.has(c)) ? 1 : 0;
+  let steer = on('ArrowRight', 'KeyD') - on('ArrowLeft', 'KeyA'), gas = on('ArrowUp', 'KeyW') - on('ArrowDown', 'KeyS') * 0.6;
+  if (aim) {
+    const dx = aim.x - W / 2, dy = (aim.y - H * 0.68) / PITCH;
+    steer = Math.max(-1, Math.min(1, wrap(Math.atan2(dy, dx) + cam + Math.PI / 2 - car.a) * 2.5));
+    gas = Math.min(1, Math.hypot(dx, dy) / 50);
+  }
+  car.speed += (gas * TOP_SPEED - car.speed) * Math.min(1, 3 * dt);
+  car.a += steer * TURN * dt * Math.max(-1, Math.min(1, car.speed / 40));
+  car.x += Math.cos(car.a) * car.speed * dt;
+  car.y += Math.sin(car.a) * car.speed * dt;
+  for (const o of [...PLACES, ...TREES]) { // soft bumps: just slide round things
+    const d = gap(car, o) || 1;
+    if (d < o.hit) { car.x = o.x + (car.x - o.x) / d * o.hit; car.y = o.y + (car.y - o.y) / d * o.hit; }
+  }
+  for (const p of ['x', 'y']) car[p] = Math.max(24, Math.min(TOWN - 24, car[p]));
+  cam += (car.a - cam) * (1 - Math.exp(-2.5 * dt));
+
+  if (Math.abs(car.speed) > 25 && Math.random() < 25 * dt)
+    dust.push({ x: car.x - Math.cos(car.a) * 15 + Math.random() * 6 - 3, y: car.y - Math.sin(car.a) * 15 + Math.random() * 6 - 3, life: 1, hue: performance.now() / 5 % 360 });
+  const here = PLACES.find(p => gap(car, p.pad) < 16);
+  if (!here && !PLACES.some(p => gap(car, p.pad) < 26)) armed = true;
+  if (here && armed) enter(here);
+}
+
+function puff(x, y, d) { // one bit of the car's trail, in screen pixels
+  const size = 3 + (1 - d.life) * 4, trail = kid?.trail;
+  ctx.globalAlpha = Math.max(0, d.life);
+  ctx.fillStyle = trail === 'rainbow' ? `hsl(${d.hue} 90% 60%)` : trail === 'stars' ? '#ffe950' : trail === 'bubbles' ? '#c8f4ff' : '#f0e6c4';
+  y -= (1 - d.life) * 10;
+  if (trail === 'bubbles') { ctx.beginPath(); ctx.arc(x, y, size * 0.7, 0, TWO_PI); ctx.fill(); }
+  else if (trail === 'stars') { ctx.fillRect(x - size, y - 1, size * 2, 2); ctx.fillRect(x - 1, y - size, 2, size * 2); }
+  else ctx.fillRect(x - size / 2, y - size / 2, size, size);
+  ctx.globalAlpha = 1;
+}
+
+function drawTown(now) {
+  const rot = -cam - Math.PI / 2, cos = Math.cos(rot), sin = Math.sin(rot), cx = W / 2, cy = H * 0.68;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#5ac8fa';
+  ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(1, 0, 0, PITCH, cx, cy);
+  ctx.rotate(rot);
+  ctx.drawImage(LAND, -car.x, -car.y);
+  const place = o => {
+    const dx = o.x - car.x, dy = o.y - car.y;
+    return { o, sx: cx + dx * cos - dy * sin, sy: cy + (dx * sin + dy * cos) * PITCH };
+  };
+  const items = [{ ...car, s: carStack(), shadow: 15 }, ...PLACES, ...TREES].map(place)
+    .filter(p => p.o.s && p.sx > -40 && p.sx < W + 40 && p.sy > -30 && p.sy < H + 50).sort((a, b) => a.sy - b.sy);
+  ctx.fillStyle = '#0003';
+  for (const { o, sx, sy } of items) {
+    ctx.setTransform(1, 0, 0, PITCH, sx + 2, sy + 1);
+    ctx.beginPath(); ctx.arc(0, 0, o.shadow, 0, TWO_PI); ctx.fill();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const d of dust) { const p = place(d); puff(p.sx, p.sy, d); }
+  for (const { o, sx, sy } of items) {
+    drawStack(o.s, sx, sy, o.a + rot);
+    if (o.awake) smoke(sx, sy - 32, now, 1);
+  }
+  for (const p of PLACES) {
+    const { sx, sy } = place(p), seen = sx > -20 && sx < W + 20 && sy > 0 && sy < H + 40;
+    p.label.hidden = !seen;
+    p.label.style.display = seen ? '' : 'none';
+    if (seen) p.label.style.transform = `translate(${sx / W * main.clientWidth}px, ${(sy - 42 - (calm.matches ? 0 : Math.sin(now / 400 + p.x) * 2)) / H * main.clientHeight}px) translate(-50%, -50%)`;
+  }
+  if (screen !== 'town') return;
+  const g = place(next), x = Math.max(16, Math.min(W - 16, g.sx)), y = Math.max(44, Math.min(H - 16, g.sy)); // arrow to a good next house
+  if (Math.hypot(g.sx - x, g.sy - y) > 10) {
+    const push = calm.matches ? 0 : Math.sin(now / 200) * 2;
+    ctx.setTransform(1, 0, 0, 1, x, y);
+    ctx.rotate(Math.atan2(g.sy - y, g.sx - x));
+    for (const [grow, c] of [[3, '#fff'], [0, next.css]]) {
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(10 + push + grow * 1.5, 0); ctx.lineTo(-6 + push - grow, -9 - grow); ctx.lineTo(-6 + push - grow, 9 + grow); ctx.fill();
+    }
+  }
+}
+function smoke(x, y, now, k) {
+  ctx.setTransform(1, 0, 0, 1, x, y);
+  for (let i = 0; i < 3; i++) {
+    const t = (now / 1800 + i / 3) % 1;
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * (1 - t)})`;
+    ctx.beginPath(); ctx.arc(Math.sin(t * 5 + i) * 3 * k, -t * 18 * k, (2 + t * 4) * k, 0, TWO_PI); ctx.fill();
+  }
+}
+
+// --- Questions -------------------------------------------------------------
+// quiz = { house, round, earned, lit, woke } or { rainbow: { list, times, startedAt, pos }, earned, ... }
+const ROUND = 10, RAINBOW_ROUND = 20;
+let quiz = null, q = null;
+
+function startHouse(h) {
+  quiz = { house: h, round: newRound(), earned: 0, lit: 0, woke: [] };
+  $('pet').firstChild.textContent = h.pet;
+  show('quiz');
+  ask();
+}
+function startRainbow() {
+  quiz = { rainbow: { list: mixedRun(kid.facts, RAINBOW_ROUND), times: [], startedAt: performance.now(), pos: 0 }, earned: 0, lit: 0, woke: [] };
+  $('pet').firstChild.textContent = kid.face;
+  show('quiz');
+  ask();
+}
+
+function ask() {
+  const r = quiz.rainbow;
+  let a, b, n;
+  if (r) [a, b] = r.list[r.times.length];
+  else {
+    a = quiz.house.table;
+    b = n = nextNumber(kid.facts, a, quiz.round, Date.now());
+    if (kid.facts[factKey(a, b)]?.right && Math.random() < 0.5) [a, b] = [b, a]; // known one way round: ask the other too
+  }
+  q = { a, b, n, answer: a * b, pad: usesPad(kid.facts[factKey(a, b)]), typed: '', hinted: false, teach: 0, busy: false };
+  $('pet').className = quiz.house && !quiz.house.awake ? 'sleepy' : '';
+  $('hint').textContent = $('count').textContent = '';
+  showQuestion('?');
+  $('q').className = '';
+  void $('q').offsetWidth;
+  $('q').className = 'in';
+  showAnswers();
+  showLights();
+  if (kid.level === 'starter') say(`${a} times ${b}`);
+  q.at = performance.now();
+}
+function showQuestion(value) { $('q').replaceChildren(`${q.a} × ${q.b} = `, el('u', { textContent: value })); }
+function showLights() {
+  const r = quiz.rainbow;
+  $('lights').replaceChildren(...(r ? [`🏁 ${r.times.length} / ${RAINBOW_ROUND}`] : panes(quiz.house.lit)));
+}
+function showAnswers() {
+  const pad = q.pad && !q.teach;
+  $('answers').className = pad ? '' : 'pick';
+  const speak = button({ className: 'tool', textContent: '👂', ariaLabel: 'Say it again', onclick: () => say(`${q.a} times ${q.b}`) });
+  $('answers').replaceChildren(...(pad
+    ? [1, 2, 3, speak, 4, 5, 6, 0, 7, 8, 9, '⌫'].map(k => typeof k === 'object' ? k
+      : k === '⌫' ? button({ className: 'tool', textContent: k, ariaLabel: 'Rub out', onclick: rubOut }) : button({ textContent: k, onclick: () => type(k) }))
+    : choices(q.a, q.b).map(v => { const b = button({ textContent: v }); b.onclick = () => answer(v, b); return b; })));
+}
+function type(digit) {
+  if (q.busy) return;
+  q.typed += digit;
+  showQuestion(q.typed);
+  if (q.typed.length >= String(q.answer).length) answer(+q.typed, $('q'));
+}
+function rubOut() {
+  if (q.busy) return;
+  q.typed = q.typed.slice(0, -1);
+  showQuestion(q.typed || '?');
+}
+
+function answer(value, node) {
+  if (!q || q.busy) return;
+  const right = value === q.answer;
+  if (q.teach) return right ? cheer(node) : wiggle(node);
+  const quick = performance.now() - q.at < QUICK[kid.level] && !q.hinted;
+  if (record(kid.facts, q.a, q.b, right, quick, Date.now())) { // a new window
+    quiz.lit++;
+    for (const t of new Set([q.a, q.b])) {
+      const h = HOUSES[t - 1];
+      dress(h);
+      if (h.awake) { quiz.woke.push(h); quiz.earned += 10; kid.stars += 10; }
+    }
+  }
+  if (right) {
+    const won = quick ? 2 : 1;
+    quiz.earned += won;
+    kid.stars += won;
+    save();
+    return cheer(node);
+  }
+  save();
+  if (quiz.round) missed(quiz.round, q.n);
+  q.teach = performance.now(); // show the blocks, then let them tap the answer
+  tune([392, 330], 'sine', 0.2, 0.14);
+  showQuestion(q.answer);
+  $('hint').textContent = ''; // keep the blocks clear
+  say(`${q.a} times ${q.b} is ${q.answer}`);
+  showAnswers();
+}
+
+function cheer(node) {
+  q.busy = true;
+  showQuestion(q.answer);
+  $('stars').textContent = `⭐ ${kid.stars}`;
+  if (node !== $('q')) node.classList.add('yes');
+  $('pet').className = 'happy';
+  if (!q.teach) { tune([523, 659, 784, 1047]); burst(W * 0.27, 90, 24); }
+  else tune([523, 659]);
+  if (quiz.rainbow) quiz.rainbow.times.push(performance.now() - quiz.rainbow.startedAt);
+  showLights();
+  const asked = q;
+  setTimeout(() => {
+    if (q !== asked || !quiz || screen !== 'quiz') return; // left meanwhile
+    const count = quiz.rainbow ? quiz.rainbow.times.length : quiz.round.asked.length;
+    count >= (quiz.rainbow ? RAINBOW_ROUND : ROUND) ? finish() : ask();
+  }, 750);
+}
+
+$('pet').onclick = () => { // the animal gives a hint; that answer then doesn't count as quick
+  if (!q || q.busy || q.teach) return;
+  q.hinted = true;
+  const { a, b } = q;
+  $('hint').textContent = b === 1 || a === 1 ? 'Times 1 stays the same!' : `${a} × ${b - 1} = ${a * (b - 1)}. Now add ${a}!`;
+  say($('hint').textContent.replace('×', 'times').replace('=', 'is'));
+};
+
+const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+function finish() {
+  const { rainbow: r, woke, lit, earned } = quiz;
+  let title = 'Great driving!', text = `⭐ +${earned}`;
+  if (r) {
+    const time = r.times.at(-1), before = kid.rainbow?.at(-1), record = !before || time < before;
+    if (record) { kid.rainbow = r.times.map(Math.round); save(); }
+    title = before && record ? 'You beat your ghost!' : 'You finished!';
+    text = `🏁 ${clock(time)}\n${before ? `Best ${clock(Math.min(time, before))}` : 'Next time, race your ghost!'}\n${text}`;
+  } else if (woke.length) {
+    title = `House ${woke.map(h => h.table).join(' and ')} woke up!`;
+    text = `All 10 windows are lit!\n${text}`;
+  } else if (lit) text = `💡 ${lit} new window${lit > 1 ? 's' : ''}!\n${text}`;
+  else text = `Keep going, the windows will light up!\n${text}`;
+  if (woke.length) { quiz.house = woke.includes(quiz.house) ? quiz.house : woke[0] ?? quiz.house; }
+  quiz.party = woke.length || r ? performance.now() : 0;
+  $('doneTitle').textContent = title;
+  $('doneText').textContent = text;
+  tune(quiz.party ? [523, 659, 784, 1047, 784, 1047, 1319] : [523, 784, 1047], 'triangle', 0.25, 0.12);
+  say(title);
+  q = null;
+  show('done');
+}
+$('again').onclick = () => quiz.rainbow ? startRainbow() : startHouse(quiz.house);
+$('leave').onclick = showTown;
+
+// Hills and sky behind the big house, blocks and garage car
+function drawYard(sky, grass) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, sky); g.addColorStop(1, '#fff');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = grass; ctx.fillRect(0, 150, W, 50);
+  ctx.beginPath(); ctx.ellipse(W * 0.27, 158, W * 0.4, 50, 0, 0, TWO_PI); ctx.fill();
+}
+function drawHouse(now) {
+  const h = quiz.house;
+  if (h.awake) drawYard('#4a3fb0', '#5fc15a'); else drawYard('#5a8fe8', '#80d062');
+  if (q?.teach) return drawBlocks(now);
+  const sway = calm.matches ? 0.5 : 0.5 + Math.sin(now / 1800) * 0.9, hop = q?.busy && !calm.matches ? Math.abs(Math.sin(now / 90)) * 5 : 0;
+  ctx.fillStyle = '#0002';
+  ctx.beginPath(); ctx.ellipse(W * 0.27, 146, 54, 32, 0, 0, TWO_PI); ctx.fill();
+  drawBig(h.s, W * 0.27, 142 - hop, Math.PI / 2 + sway, 3);
+  if (h.awake) smoke(W * 0.27, 48, now, 2);
+}
+
+const blockCache = {};
+function drawBlocks(now) { // a rows of b blocks, dropping in one row at a time
+  const { a, b } = q, size = Math.floor(Math.min(20, W * 0.44 / b - 2, (125 / a - 2) / 0.9)), tall = Math.ceil(size * 0.3);
+  const across = size + 2, down = size * PITCH + tall + 2, t = calm.matches ? 99 : (now - q.teach) / 280;
+  const rows = Math.max(0, Math.min(a, Math.ceil(t)));
+  const counted = Array.from({ length: rows }, (_, i) => (i + 1) * b).join(' ');
+  const text = `${a} row${a > 1 ? 's' : ''} of ${b}: ${counted}`;
+  if ($('count').textContent !== text) $('count').textContent = text;
+  for (let r = 0; r < rows; r++) {
+    const colour = RAINBOW[r % 6], drop = Math.max(0, 1 - (t - r)) * 50;
+    const s = blockCache[`${size}-${r % 6}`] ??= makeStack(size, size, tall, (x, y) => x === 0 || y === 0 || x === size - 1 || y === size - 1 ? colour.map(v => v * 0.75) : colour);
+    for (let c = 0; c < b; c++) drawStack(s, W * 0.27 + (c - (b - 1) / 2) * across, 105 + (r - (a - 1) / 2) * down - drop, 0);
+  }
+}
+
+const SKY = Array.from({ length: 60 }, () => [Math.random(), Math.random(), 0.3 + Math.random() * 0.7]);
+function drawRainbow(now, dt) {
+  const r = quiz.rainbow, mid = W * 0.27, y = 135, STEP = 20;
+  r.pos += (r.times.length - r.pos) * Math.min(1, 4 * dt);
+  const scroll = r.pos * 60 + (calm.matches ? 0 : now / 30);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1c1452'); g.addColorStop(1, '#7a3fa8');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const [x, sy, z] of SKY) { ctx.fillStyle = `rgba(255, 255, 255, ${z})`; ctx.fillRect(x * W | 0, (sy * H + scroll * z * 0.5) % H | 0, 2, 2); }
+  RAINBOW.forEach((c, i) => { ctx.fillStyle = `rgb(${c})`; ctx.fillRect(mid - 54 + i * 18, 0, 18, H); });
+  ctx.fillStyle = '#fff';
+  for (let i = -1; i < 11; i++) for (const x of [mid - 58, mid - 2, mid + 54]) ctx.fillRect(x, i * 20 + scroll % 20, 4, 11);
+  const line = y - (RAINBOW_ROUND - r.pos) * STEP; // finish line
+  for (let i = 0; i < 18; i++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (i + j) % 2 ? '#fff' : '#222'; ctx.fillRect(mid - 54 + i * 6, line + j * 6, 6, 6); }
+  if (kid.rainbow && q) { // how far the best run had got by now
+    const t = now - r.startedAt, n = kid.rainbow.filter(v => v <= t).length, from = kid.rainbow[n - 1] ?? 0, to = kid.rainbow[n] ?? from + 1;
+    const ghost = Math.min(RAINBOW_ROUND, n + Math.min(1, (t - from) / (to - from)));
+    ctx.globalAlpha = 0.45;
+    drawBig(carStack(), mid - 27, Math.max(50, Math.min(H - 8, y - (ghost - r.pos) * STEP)), -Math.PI / 2, 2);
+    ctx.globalAlpha = 1;
+  }
+  drawBig(carStack(), mid + 27, y, -Math.PI / 2, 2);
+}
+
+// Confetti and fireworks, in screen pixels
+let bits = [];
+function burst(x, y, n) {
+  if (calm.matches) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TWO_PI, v = 30 + Math.random() * 90;
+    bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, life: 1, c: `rgb(${RAINBOW[i % 6]})` });
+  }
+}
+function drawBits(dt) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const b of bits) {
+    b.life -= dt; b.vy += 130 * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+    ctx.globalAlpha = Math.max(0, b.life);
+    ctx.fillStyle = b.c;
+    ctx.fillRect(b.x | 0, b.y | 0, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+  bits = bits.filter(b => b.life > 0);
+}
+
+// --- Garage ----------------------------------------------------------------
+let tab = 'car';
+function showGarage() {
+  $('tabs').replaceChildren(...Object.entries(TABS).map(([t, icon]) => button({ textContent: icon, ariaLabel: { car: 'Colours', hat: 'Hats', trail: 'Trails' }[t], ariaPressed: t === tab, onclick: () => { tab = t; showGarage(); } })));
+  $('items').replaceChildren(...ITEMS[tab].map(item => {
+    const key = `${tab}-${item.id}`, owned = !item.cost || kid.own.includes(key), worn = kid[tab] === item.id;
+    const icon = el('i', {}, item.icon ?? el('em'));
+    icon.style.setProperty('--c', item.css);
+    const b = button({ ariaPressed: worn }, icon, item.name, el('br'), worn ? '✅' : owned ? 'Use' : `⭐ ${item.cost}`);
+    b.onclick = () => {
+      if (!owned) {
+        if (kid.stars < item.cost) { wiggle(b); return toast(`${item.cost - kid.stars} more ⭐ to go!`); }
+        kid.stars -= item.cost;
+        kid.own.push(key);
+        burst(W * 0.23, 100, 40);
+        tune([523, 659, 784, 1047]);
+      }
+      kid[tab] = item.id;
+      save();
+      showGarage();
+    };
+    return b;
+  }));
+  show('garage');
+}
+function drawGarage(now) {
+  drawYard('#ffb347', '#c9a7ff');
+  if (kid.trail) for (let i = 0; i < 6; i++) { const t = (now / 1500 + i / 6) % 1; puff(W * 0.23 - 60 + i * 24, 175 - t * 20, { life: 1 - t, hue: i * 60 }); }
+  drawBig(carStack(), W * 0.23, 135, calm.matches ? 0.6 : now / 1500, 4);
+}
+
+// --- Keyboard --------------------------------------------------------------
+addEventListener('keydown', e => {
+  if (screen === 'town' && (e.code.startsWith('Arrow') || e.code === 'Space')) e.preventDefault();
+  keys.add(e.code);
+  if (e.repeat) return;
+  if (e.code === 'Escape') goBack();
+  if (screen !== 'quiz' || !q) return;
+  if (q.pad && !q.teach) {
+    if (/^\d$/.test(e.key)) type(e.key);
+    if (e.code === 'Backspace') rubOut();
+  } else if (/^[123]$/.test(e.key)) $('answers').children[e.key - 1].click();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+
+// --- Loop ------------------------------------------------------------------
+showKids();
+let last = performance.now(), nextFirework = 0;
+requestAnimationFrame(function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  ctx.imageSmoothingEnabled = false;
+  for (const d of dust) d.life -= dt * 1.4;
+  dust = dust.filter(d => d.life > 0);
+  if (screen === 'town') updateTown(dt);
+  if ((screen === 'quiz' || screen === 'done') && quiz) {
+    quiz.rainbow ? drawRainbow(now, dt) : drawHouse(now);
+    if (screen === 'done' && quiz.party && now > nextFirework) { nextFirework = now + 450; burst(W * (0.08 + Math.random() * 0.4), 30 + Math.random() * 70, 30); }
+  } else if (screen === 'garage') drawGarage(now);
+  else drawTown(now);
+  drawBits(dt);
+  requestAnimationFrame(frame);
+});
+</script>
+</html>

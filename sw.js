@@ -1,6 +1,6 @@
 // Network first, saved copy when offline or the connection is too slow.
 const CACHE = 'stack-racer';
-const FILES = ['./', 'manifest.webmanifest', 'car.png', 'cottage.png', 'icon-180.png', 'icon-512.png'];
+const FILES = ['./', 'town.html', 'shared.css', 'shared.js', 'learn.js', 'manifest.webmanifest', 'car.png', 'cottage.png', 'icon-180.png', 'icon-512.png'];
 
 addEventListener('install', e => {
   skipWaiting();
