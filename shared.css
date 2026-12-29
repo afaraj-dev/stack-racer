@@ -1,0 +1,11 @@
+body { position: fixed; inset: 0; margin: 0; background: #1b2b34; overflow: hidden; color: #fff; text-shadow: 0 2px 0 #0008;
+       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* resize() sets the size. --t/r/b/l keep the HUD clear of the notch and home bar. */
+main { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+       --t: env(safe-area-inset-top, 0px); --r: env(safe-area-inset-right, 0px);
+       --b: env(safe-area-inset-bottom, 0px); --l: env(safe-area-inset-left, 0px); }
+/* Phone held upright: turn the game sideways, so its left edge is the top of the phone. */
+main.turned { transform: translate(-50%, -50%) rotate(90deg);
+       --t: env(safe-area-inset-right, 0px); --r: env(safe-area-inset-bottom, 0px);
+       --b: env(safe-area-inset-left, 0px); --l: env(safe-area-inset-top, 0px); }
+canvas { display: block; width: 100%; image-rendering: pixelated; }

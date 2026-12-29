@@ -10,22 +10,24 @@
 <link rel="icon" href="icon-180.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>Stack Racer</title>
+<link rel="stylesheet" href="shared.css">
 <style>
-  body { position: fixed; inset: 0; margin: 0; background: #1b2b34; overflow: hidden;
-         font: bold 20px ui-monospace, monospace; color: #fff; text-shadow: 0 2px 0 #0008;
-         touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  /* resize() sets the size. --t/r/b/l keep the HUD clear of the notch and home bar. */
-  main { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-         --t: env(safe-area-inset-top, 0px); --r: env(safe-area-inset-right, 0px);
-         --b: env(safe-area-inset-bottom, 0px); --l: env(safe-area-inset-left, 0px); }
-  /* Phone held upright: turn the game sideways, so its left edge is the top of the phone. */
-  main.turned { transform: translate(-50%, -50%) rotate(90deg);
-         --t: env(safe-area-inset-right, 0px); --r: env(safe-area-inset-bottom, 0px);
-         --b: env(safe-area-inset-left, 0px); --l: env(safe-area-inset-top, 0px); }
-  canvas { display: block; width: 100%; image-rendering: pixelated; }
+  body { font: bold 20px ui-monospace, monospace; }
   #hud { position: absolute; top: max(12px, var(--t)); left: max(16px, var(--l)); right: max(16px, var(--r)); display: flex; justify-content: space-between; }
-  #mute { position: absolute; right: max(8px, var(--r)); bottom: max(8px, var(--b)); min-width: 44px; min-height: 44px; z-index: 1;
+  #mute, #home { position: absolute; right: max(8px, var(--r)); bottom: max(8px, var(--b)); min-width: 44px; min-height: 44px; z-index: 1;
           font: inherit; color: inherit; background: #0006; border: 0; border-radius: 6px; padding: 0 10px; }
+  #home { right: auto; left: max(8px, var(--l)); }
+  #home[hidden], #pick[hidden] { display: none; }
+  #pick { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-content: center; background: #0006;
+          padding: 0 calc(max(16px, var(--r)) + 4%) 0 calc(max(16px, var(--l)) + 4%); font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+  #pick h1 { grid-column: 1 / -1; margin: 0; text-align: center; font-size: 1.6em; }
+  #pick button, #pick a { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 12px; font: inherit; color: #fff; text-align: center;
+          text-decoration: none; background: #c2352f; border: 4px solid #fff; border-radius: 24px; box-shadow: 0 6px 0 #0005; cursor: pointer; }
+  #pick a { background: #6b3fc4; }
+  #pick span { font-size: 3em; line-height: 1.1; }
+  #pick small { font-size: 0.75em; white-space: pre-line; }
+  #pick :active { transform: translateY(4px); box-shadow: 0 2px 0 #0005; }
+  :focus-visible { outline: 4px solid #ffe164; outline-offset: 2px; }
   #combo { color: #ffe164; }
   #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; white-space: pre-line; background: #0006; }
   #msg[hidden] { display: none; }
@@ -34,81 +36,22 @@
   <canvas id="c" width="320" height="200"></canvas>
   <div id="hud"><span id="score"></span><span id="combo"></span><span id="time"></span></div>
   <div id="msg" role="status"></div>
-  <button id="mute" type="button" aria-pressed="false">Mute</button>
+  <div id="pick">
+    <h1>Pick a game!</h1>
+    <button id="race" type="button"><span aria-hidden="true">🏎️</span>Stack Racer<small id="how"></small></button>
+    <a id="town" href="town.html"><span aria-hidden="true">🏡</span>Times Table Town<small>Learn your tables and wake up the houses</small></a>
+  </div>
+  <button id="home" type="button" hidden>Home</button>
+  <button id="mute" type="button" aria-pressed="false" data-on="Mute" data-off="Unmute">Mute</button>
 </main>
+<script src="shared.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-const ctx = $('c').getContext('2d');
-const H = 200, WORLD = 600;
-let W = 320; // follows the screen shape, see resize()
-const PITCH = 0.6; // vertical squash: 1 = straight down, lower = flatter view
-
-// --- Sprite stacking -------------------------------------------------------
-// A model is a list of horizontal slices, ground first. voxel(x, y, z) returns [r,g,b] or nothing.
-function makeStack(w, d, h, voxel) {
-  return Array.from({ length: h }, (_, z) => {
-    const c = Object.assign(document.createElement('canvas'), { width: w, height: d });
-    const g = c.getContext('2d');
-    const light = 0.65 + 0.35 * z / (h - 1); // darker near the ground
-    for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) {
-      const rgb = voxel(x, y, z);
-      if (!rgb) continue;
-      g.fillStyle = `rgb(${rgb.map(v => v * light)})`;
-      g.fillRect(x, y, 1, 1);
-    }
-    return c;
-  });
-}
-
-// The whole trick: same rotation for every slice, squash Y, lift each slice by 1px.
-// `gap` pulls the slices apart (0 = solid), scattering and twisting each one a little.
-// `lean` slides each slice sideways in proportion to its height.
-function drawStack(slices, sx, sy, angle, gap = 0, lean = 0) {
-  slices.forEach((s, z) => {
-    ctx.setTransform(1, 0, 0, PITCH, Math.round(sx + Math.sin(z * 2.4) * gap * 5), Math.round(sy) - Math.round(z * (1 + gap)));
-    ctx.rotate(angle + Math.sin(z * 1.7) * gap * 0.25);
-    ctx.drawImage(s, -s.width / 2, -s.height / 2 + z * lean);
-  });
-}
-
-// --- Models (all face +x) --------------------------------------------------
-// Detailed models come from a PNG strip of slices, ground first (see tools/draw_views.py).
-function loadStack(src, count) {
-  const slices = [], strip = new Image();
-  strip.onload = () => {
-    const w = strip.width / count, d = strip.height;
-    for (let z = 0; z < count; z++) {
-      const c = Object.assign(document.createElement('canvas'), { width: d, height: w });
-      const g = c.getContext('2d');
-      g.translate(0, w); g.rotate(-Math.PI / 2); // strip's front points down, ours points +x
-      g.drawImage(strip, z * w, 0, w, d, 0, 0, w, d);
-      slices.push(c);
-    }
-  };
-  strip.onerror = () => { $('msg').textContent = `Could not load ${src}`; };
-  strip.src = src;
-  return slices;
-}
-const CAR = loadStack('car.png', 13);
+const WORLD = 600;
 const COTTAGE = loadStack('cottage.png', 30);
-
-const TREE = makeStack(21, 21, 30, (x, y, z) => {
-  const r = Math.hypot(x - 10, y - 10);
-  if (z < 7) return r < 2.5 ? [135, 90, 55] : undefined;
-  const tier = (z - 7) % 8; // three stacked cones
-  if (r > 10.5 - (z - 7) * 0.28 - tier * 0.55) return;
-  return (x * 7 + y * 13 + z * 5) % 5 ? [70, 165, 85] : [95, 190, 95];
-});
 
 const COIN = makeStack(11, 3, 11, (x, y, z) => {
   const r = Math.hypot(x - 5, z - 5);
   return r > 5.3 ? undefined : r > 3.7 ? [255, 190, 40] : [255, 225, 100];
-});
-
-const ROCK = makeStack(17, 15, 9, (x, y, z) => {
-  const bump = Math.sin(x * 1.3 + z) + Math.cos(y * 1.7 - z * 0.6);
-  if (Math.hypot((x - 8) / 8, (y - 7) / 7, z / 9) + bump * 0.05 > 0.95) return;
-  return z > 6 && bump > 0 ? [125, 165, 95] : (x * 3 + y * 5 + z * 7) % 6 ? [165, 165, 175] : [145, 145, 158]; // a little moss
 });
 
 const GEM = makeStack(11, 11, 14, (x, y, z) => {
@@ -134,40 +77,6 @@ const SKIDS = Object.assign(document.createElement('canvas'), { width: WORLD, he
 const skid = SKIDS.getContext('2d');
 skid.strokeStyle = '#3a4a3055'; skid.lineWidth = 2.5;
 
-// --- Sound (all synthesised, starts on the first key press) -----------------
-let audio;
-function startAudio() {
-  if (audio) return;
-  const ac = new AudioContext(), master = ac.createGain();
-  master.connect(ac.destination);
-  master.gain.value = muted ? 0 : 1;
-  const buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), data = buf.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  // source -> filter -> gain -> master
-  const voice = (src, type, freq, vol) => {
-    const f = ac.createBiquadFilter(), g = ac.createGain();
-    f.type = type; f.frequency.value = freq; g.gain.value = vol;
-    src.connect(f).connect(g).connect(master);
-    src.start();
-    return g.gain;
-  };
-  const noise = () => Object.assign(ac.createBufferSource(), { buffer: buf, loop: true });
-  const osc = type => Object.assign(ac.createOscillator(), { type });
-  const engine = osc('sawtooth');
-  audio = { ac, master, voice, noise, osc, engine, engineVol: voice(engine, 'lowpass', 400, 0), skidVol: voice(noise(), 'bandpass', 1400, 0) };
-}
-function hum(speed, drift) { // continuous engine + tyre noise
-  if (!audio) return;
-  const t = audio.ac.currentTime;
-  audio.engine.frequency.setTargetAtTime(45 + speed * 0.7, t, 0.05);
-  audio.engineVol.setTargetAtTime(playing ? 0.08 : 0, t, 0.05);
-  audio.skidVol.setTargetAtTime(playing && drift ? 0.07 : 0, t, 0.05);
-}
-function blip(src, type, freq, vol, secs) { // one-shot that fades out
-  const t = audio.ac.currentTime;
-  audio.voice(src, type, freq, vol).setTargetAtTime(0, t, secs / 4);
-  src.stop(t + secs);
-}
 function coinSound() {
   if (!audio) return;
   const o = audio.osc('square'), t = audio.ac.currentTime, f = 600 * 2 ** (mult / 6); // higher with the multiplier
@@ -184,17 +93,9 @@ function gemSound() {
 function crashSound(hit) {
   if (audio) blip(audio.noise(), 'lowpass', 500, Math.min(0.6, hit / 200), 0.4);
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) letGo();
-  audio?.ac[document.hidden ? 'suspend' : 'resume']().catch(() => {}); // iOS may refuse until the next tap
-});
 
 // --- Game ------------------------------------------------------------------
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const keys = new Set();
-const touches = new Map(); // pointer id -> 'left' or 'right'
-const letGo = () => { keys.clear(); touches.clear(); };
-let touchy = matchMedia('(pointer: coarse)').matches;
 // Tuning knobs
 const START_TIME = 20, COMBO_TIME = 2.5, MAX_MULT = 5;
 const POWER = 220, DRAG = 1.4, STEER = 2.8;
@@ -215,8 +116,7 @@ const KINDS = {
   tree:    { count: 32, s: TREE, shadow: 10, hit: 15, pad: 0 },
 };
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-let car, cam, obstacles, coins, gem, gemWait, dust, playing = false, endedAt = 0;
+let car, cam, obstacles, coins, gem, gemWait, dust, endedAt = 0;
 let score, got, mult, comboLeft, timeLeft, bonus, bonusShown, shake;
 let best = 0;
 try { best = +localStorage.getItem('stack-racer-best') || 0; } catch {} // storage can be blocked
@@ -252,7 +152,7 @@ function endRun() {
     try { localStorage.setItem('stack-racer-best', best); } catch {}
   }
   $('msg').textContent = `TIME!\n\nScore ${score}\n${record ? 'New best!' : `Best ${best}`}\n\n${touchy ? 'Tap' : 'Space'} to play again`;
-  $('msg').hidden = false;
+  $('msg').hidden = $('home').hidden = false;
 }
 
 function collect(points, worth) {
@@ -394,70 +294,39 @@ function draw(now) {
 
 function start() {
   if (playing) return;
-  startAudio(); reset(); playing = true; $('msg').hidden = true;
+  startAudio(); reset(); playing = true;
+  $('msg').hidden = $('pick').hidden = $('home').hidden = true;
 }
-let muted = false;
-function toggleMute() {
-  muted = !muted;
-  if (audio) audio.master.gain.value = muted ? 0 : 1;
-  $('mute').textContent = muted ? 'Unmute' : 'Mute';
-  $('mute').setAttribute('aria-pressed', muted);
+function showHome() {
+  $('msg').hidden = $('home').hidden = true;
+  $('pick').hidden = false;
 }
-$('mute').onclick = () => { toggleMute(); $('mute').blur(); }; // blur so Space can't press it again
+$('race').onclick = () => { start(); $('race').blur(); };
+$('home').onclick = showHome;
 
 addEventListener('pointerdown', e => {
-  if (e.target === $('mute')) return;
+  if (e.target.closest?.('button, a')) return;
   if (e.pointerType !== 'mouse') {
     touchy = true;
     touches.set(e.pointerId, (turned ? e.clientY < innerHeight / 2 : e.clientX < innerWidth / 2) ? 'left' : 'right');
   }
-  if (performance.now() - endedAt > 700) start(); // don't restart on a steering tap as time runs out
+  if ($('pick').hidden && performance.now() - endedAt > 700) start(); // don't restart on a steering tap as time runs out
 });
-for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
-  touches.delete(e.pointerId);
-  if (audio && audio.ac.state !== 'running') audio.ac.resume().catch(() => {}); // iOS only allows sound after a tap ends
-});
-addEventListener('contextmenu', e => e.preventDefault()); // long press while steering
 
 addEventListener('keydown', e => {
-  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (e.code.startsWith('Arrow') || e.code === 'Space' && !e.target.closest?.('a, button')) e.preventDefault();
   keys.add(e.code);
-  if (e.code === 'Space' && !e.repeat) { touchy = false; start(); }
+  if (e.code === 'Space' && !e.repeat && !e.target.closest?.('a, button')) { touchy = false; start(); }
   if (e.code === 'KeyM' && !e.repeat) toggleMute();
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', letGo);
-
-// Fit the screen: always 200 pixels tall, as wide as the screen's shape allows.
-// iOS can't lock a web app to landscape, so on an upright phone we turn the game instead.
-let turned = false;
-function resize() {
-  const { width, height } = document.body.getBoundingClientRect(), main = document.querySelector('main');
-  if (!width || !height) return;
-  turned = matchMedia('(pointer: coarse)').matches && height > width;
-  const long = turned ? height : width, short = turned ? width : height;
-  const shape = Math.max(1.6, Math.min(2.2, long / short));
-  W = $('c').width = Math.round(H * shape);
-  const size = Math.min(long, short * W / H);
-  main.classList.toggle('turned', turned);
-  main.style.width = `${size}px`;
-  main.style.fontSize = `${Math.max(12, Math.min(20, size * 0.032))}px`;
-  touches.clear(); // sides may have swapped
-}
-new ResizeObserver(resize).observe(document.body);
-resize();
-
-if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.js').catch(() => {}); // offline play
 
 reset();
-$('msg').textContent = `STACK RACER
-
-${touchy ? 'Hold left or right to steer\nHold both to reverse' : 'Arrows / WASD to drive'}
+$('how').textContent = `${touchy ? 'Hold left or right to steer\nHold both to reverse' : 'Arrows / WASD to drive'}
 Coins add time, quick ones multiply
 Pink gems are worth 5
-Crashes break your streak
-
-${touchy ? 'Tap' : 'Space'} to start`;
+Crashes break your streak`;
+showHome();
 let last = performance.now();
 requestAnimationFrame(function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
